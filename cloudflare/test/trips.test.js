@@ -233,7 +233,7 @@ test("link flapping while parking resolves to the last arrival and no departure"
   assert.deepEqual(result.unattached.map((e) => e.id), [2, 3]);
 });
 
-test("calibration adopts a measured capacity after three readings within 10 %", () => {
+test("calibration adopts a measured tank after three readings within 10 %, and leaves the battery alone", () => {
   // 50 km window: 30 % SoC used, 6 % fuel used.
   const snapshots = [snap(0, 1000, 90, 50, false), snap(30, 1025, 75, 47, false), snap(60, 1050, 60, 44, false)];
   let state = { batteryKwh: 18.3, tankLitres: 60, batterySource: "model", tankSource: "model" };
@@ -244,23 +244,27 @@ test("calibration adopts a measured capacity after three readings within 10 %", 
     { last50km: { evKwh: 5.55, petrolLitres: 3.0 }, updatedAt: at(63) }, // 18.5 kWh, 50 L
   ];
   for (const energy of readings) state = calibrate(snapshots, energy, state);
-  assert.deepEqual(state.batteryReadings, [18, 19, 18.5]);
-  assert.equal(state.batteryKwh, 18.5);
-  assert.equal(state.batterySource, "measured");
+  assert.ok(!("batteryKwh" in state) && !("batterySource" in state));
   // 60, 65, 50 L spread more than 10 %: the tank stays on the model value.
   assert.deepEqual(state.tankReadings, [60, 65, 50]);
   assert.equal(state.tankLitres, 60);
   assert.equal(state.tankSource, "model");
+  // 62, 63, 61 L agree: adopted.
+  for (const [minute, petrolLitres] of [[64, 3.72], [65, 3.78], [66, 3.66]]) {
+    state = calibrate(snapshots, { last50km: { petrolLitres }, updatedAt: at(minute) }, state);
+  }
+  assert.equal(state.tankLitres, 62);
+  assert.equal(state.tankSource, "measured");
   // A manual value is never overwritten.
-  const manual = calibrate(snapshots, { last50km: { evKwh: 5.4 }, updatedAt: at(99) }, { ...state, batterySource: "manual", batteryKwh: 20 });
-  assert.equal(manual.batteryKwh, 20);
-  assert.equal(manual.batterySource, "manual");
+  const manual = calibrate(snapshots, { last50km: { petrolLitres: 3.6 }, updatedAt: at(99) }, { ...state, tankSource: "manual", tankLitres: 55 });
+  assert.equal(manual.tankLitres, 55);
+  assert.equal(manual.tankSource, "manual");
 });
 
 test("migrations are idempotent", () => {
   const sql = memorySql();
-  assert.equal(migrate(sql), 6);
-  assert.equal(migrate(sql), 6);
+  assert.equal(migrate(sql), 7);
+  assert.equal(migrate(sql), 7);
   const tables = sql.exec(`SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name`).toArray().map((r) => r.name);
   for (const name of ["snapshots", "trips", "charges", "phone_events", "phones", "settings", "leases", "schema_version"]) {
     assert.ok(tables.includes(name), name);
@@ -671,4 +675,55 @@ test("charging efficiency: a setting between 0.5 and 1", () => {
   assert.equal(store.getSettings().chargeEfficiency, 0.9);
   assert.equal(store.putSettings({ chargeEfficiency: 0.87 }).chargeEfficiency, 0.87);
   assert.throws(() => store.putSettings({ chargeEfficiency: 1.2 }), /between 0.5 and 1/);
+});
+
+test("calibration ignores BYD's kWh and drops a tank the model rules out", () => {
+  // BYD counted 0.75 kWh over 50 km in which the battery fell 23 points: the engine refilled it.
+  const snapshots = [snap(0, 1000, 60, 50, false), snap(30, 1025, 48, 47, false), snap(60, 1050, 37, 44, false)];
+  const hint = { batteryKwh: 18.3, tankLitres: 60 };
+  let state = { batteryKwh: 18.3, tankLitres: 60, batterySource: "model", tankSource: "model" };
+  for (const minute of [61, 62, 63]) {
+    state = calibrate(snapshots, { last50km: { evKwh: 0.75, petrolLitres: 2.1 }, updatedAt: at(minute) }, { ...state, hint });
+  }
+  assert.deepEqual(state.tankReadings, []);
+  assert.ok(!("batteryKwh" in state) && !("batterySource" in state));
+  assert.equal(state.tankLitres, 60);
+});
+
+// 29 Nov 2026: parked at 30 %, charged to 61 %, with the battery measured at 3.2 kWh.
+function storeWithBadCapacity() {
+  const sql = memorySql();
+  const store = new TripStore(sql, { now: () => new Date(Date.UTC(2026, 10, 30)) });
+  store.setSetting("_prices", { capacityHint: { model: "BYD SEALION 6", batteryKwh: 18.3, tankLitres: 60 } });
+  store.putSettings({ priceKwh: 7000 });
+  for (const [key, value] of [["batteryKwh", 3.2], ["batterySource", "measured"], ["tankLitres", 36], ["tankSource", "measured"],
+    ["_batteryReadings", [3.1, 3.2, 3.3]], ["_tankReadings", [35, 36, 37]]]) store.setSetting(key, value);
+  const settings = store.getSettings();
+  store.insertTrip(computeTrip({ id: "t", startAt: at(0), endAt: at(30), odoStart: 4129, odoEnd: 4144, socStart: 60, socEnd: 50, fuelStart: 51, fuelEnd: 51 }, settings));
+  store.insertCharge({ id: "c", parkedAt: at(-60), startAt: at(-50), endAt: at(-1), odometerKm: 4128, socStart: 30, socEnd: 61, chargingSeen: true }, settings);
+  return { sql, store };
+}
+
+test("opening a v6 store puts back the model's capacity and prices the log again", () => {
+  const { sql, store } = storeWithBadCapacity();
+  assert.equal(store.chargeRows()[0].kwh, 1.1);
+  sql.exec(`UPDATE schema_version SET version = 6`);
+  const upgraded = new TripStore(sql, { now: () => new Date(Date.UTC(2026, 10, 30, 1)) });
+  const settings = upgraded.getSettings();
+  assert.deepEqual([settings.batteryKwh, settings.batterySource, settings.tankLitres, settings.tankSource], [18.3, "model", 60, "model"]);
+  assert.equal(upgraded.getSetting("_batteryReadings"), null);
+  assert.deepEqual(upgraded.getSetting("_tankReadings"), []);
+  // 31 points of 18.3 kWh, 10 % lost while charging.
+  assert.equal(upgraded.chargeRows()[0].kwh, 6.3);
+  assert.equal(upgraded.tripRows()[0].kwh, 1.83);
+  assert.ok(upgraded.chargeRows({ since: new Date(Date.UTC(2026, 10, 30, 0, 30)).toISOString() }).length);
+});
+
+test("resetting a capacity to the model brings back its value and prices the log again", () => {
+  const { store } = storeWithBadCapacity();
+  const settings = store.putSettings({ batterySource: "model" });
+  assert.equal(settings.batteryKwh, 18.3);
+  assert.equal(store.chargeRows()[0].kwh, 6.3);
+  store.putSettings({ batteryKwh: 20 });
+  assert.equal(store.chargeRows()[0].kwh, 6.89);
 });

@@ -8,12 +8,14 @@ export const DEFAULT_EV_RATE = 0.17; // kWh per km, until enough all-electric tr
 export const EVENT_WINDOW_MS = 15 * 60 * 1000;
 export const CALIBRATION_READINGS = 3;
 export const CALIBRATION_TOLERANCE = 0.1;
+// A measured tank must land within this share of the model's size.
+export const CAPACITY_BOUNDS = [0.7, 1.1];
 export const CHARGE_MIN_RISE = 5; // battery points gained while parked before it counts as a charge
 export const DEFAULT_CHARGE_EFFICIENCY = 0.9; // share of the charger's kWh that reaches the battery
 const ENERGY_INTERVAL_MS = 60 * 60 * 1000;
 const EVENT_RETENTION_DAYS = 7;
 
-const SCHEMA_VERSION = 6;
+const SCHEMA_VERSION = 7;
 
 const MIGRATIONS = [
   // v1
@@ -131,6 +133,10 @@ const MIGRATIONS = [
   UPDATE trips SET flags = REPLACE(REPLACE(REPLACE(flags, '"chargedDuringTrip",', ''), ',"chargedDuringTrip"', ''), '"chargedDuringTrip"', '')
     WHERE flags LIKE '%chargedDuringTrip%';
   `,
+  // v7: no schema change. Opening the store at v7 puts the battery back on the model's size, drops
+  // a measured tank the model rules out and prices the stored trips and charges again (see
+  // TripStore's constructor).
+  `SELECT 1`,
 ];
 
 function storedVersion(sql) {
@@ -454,16 +460,22 @@ function consumedOver(snapshots, field) {
   return used;
 }
 
-// Compares BYD's last-50 km energy figures with the percentage drops over the same distance
-// to measure the real battery capacity and tank size. One reading per /energy update; the
-// value is adopted once three readings agree within 10 %, unless the person set it by hand.
+// Whether a capacity is close enough to the model's to believe; anything goes without a model value.
+export function plausibleCapacity(value, model) {
+  if (!isNumber(model) || model <= 0) return true;
+  return value >= model * CAPACITY_BOUNDS[0] && value <= model * CAPACITY_BOUNDS[1];
+}
+
+// Compares BYD's last-50 km petrol figure with the fuel gauge's drop over the same distance to
+// measure the real tank size. One reading per /energy update; the value is adopted once three
+// readings agree within 10 %, unless the person set it by hand. With the model's size in
+// `state.hint`, readings outside CAPACITY_BOUNDS of it are dropped. The battery is not measured:
+// BYD's last-50 km kWh leaves out what the engine puts back into a hybrid's battery, which made
+// an 18.3 kWh pack read as 3.2. It stays on the model's size.
 export function calibrate(snapshots, energy, state = {}) {
   const next = {
-    batteryReadings: [...(state.batteryReadings ?? [])],
     tankReadings: [...(state.tankReadings ?? [])],
-    batteryKwh: state.batteryKwh ?? null,
     tankLitres: state.tankLitres ?? null,
-    batterySource: state.batterySource ?? "model",
     tankSource: state.tankSource ?? "model",
     lastEnergyAt: state.lastEnergyAt ?? null,
   };
@@ -478,29 +490,17 @@ export function calibrate(snapshots, energy, state = {}) {
   const window = ordered.filter((s) => s.odometerKm >= latest.odometerKm - 50);
   if (window.length < 2 || latest.odometerKm - window[0].odometerKm < 40) return next;
 
-  const socUsed = consumedOver(window, "batteryPercent");
-  if (isNumber(last50.evKwh) && last50.evKwh > 0.5 && socUsed >= 10) {
-    next.batteryReadings.push(round(last50.evKwh / (socUsed / 100), 2));
-  }
+  const hint = state.hint ?? {};
   const fuelUsed = consumedOver(window, "fuelPercent");
   if (isNumber(last50.petrolLitres) && last50.petrolLitres > 1 && fuelUsed >= 5) {
-    next.tankReadings.push(round(last50.petrolLitres / (fuelUsed / 100), 1));
+    const reading = round(last50.petrolLitres / (fuelUsed / 100), 1);
+    if (plausibleCapacity(reading, hint.tankLitres)) next.tankReadings.push(reading);
   }
-  next.batteryReadings = next.batteryReadings.slice(-10);
   next.tankReadings = next.tankReadings.slice(-10);
 
-  const adopt = (readings) => {
-    const recent = readings.slice(-CALIBRATION_READINGS);
-    if (recent.length < CALIBRATION_READINGS) return null;
-    const mid = median(recent);
-    return recent.every((r) => Math.abs(r - mid) / mid <= CALIBRATION_TOLERANCE) ? mid : null;
-  };
-  const battery = adopt(next.batteryReadings);
-  if (battery != null && next.batterySource !== "manual") {
-    next.batteryKwh = round(battery, 1);
-    next.batterySource = "measured";
-  }
-  const tank = adopt(next.tankReadings);
+  const recent = next.tankReadings.slice(-CALIBRATION_READINGS);
+  const mid = recent.length === CALIBRATION_READINGS ? median(recent) : null;
+  const tank = mid != null && recent.every((r) => Math.abs(r - mid) / mid <= CALIBRATION_TOLERANCE) ? mid : null;
   if (tank != null && next.tankSource !== "manual") {
     next.tankLitres = round(tank, 0);
     next.tankSource = "measured";
@@ -545,6 +545,8 @@ export class TripStore {
     else if (from >= 2 && from < 4) this.backfillCharges();
     // v5 and v6 took flags off stored trips: phones that pulled before must get every trip again.
     if (from >= 1 && from < 6) this.setSetting("_tripsChangedAt", this.now().toISOString());
+    // Before v7 a hybrid's battery could calibrate to a fraction of its size.
+    if (from >= 1 && from < 7) this.repairCapacities();
   }
 
   rows(query, ...bindings) {
@@ -579,6 +581,7 @@ export class TripStore {
   }
 
   putSettings(patch) {
+    const before = this.capacities();
     for (const key of PUBLIC_SETTINGS) {
       if (!(key in patch)) continue;
       const value = patch[key];
@@ -589,9 +592,13 @@ export class TripStore {
         this.setSetting("tankLitres", value);
         this.setSetting("tankSource", patch.tankSource === "model" ? "model" : "manual");
       } else if (key === "batterySource" || key === "tankSource") {
-        // Written together with the value above; on its own it can only reset to "model".
+        // Written together with the value above; on its own it can only reset to the model's value.
         const valueKey = key === "batterySource" ? "batteryKwh" : "tankLitres";
-        if (value === "model" && !(valueKey in patch)) this.setSetting(key, "model");
+        if (value === "model" && !(valueKey in patch)) {
+          this.setSetting(key, "model");
+          const model = this.capacityHint()[valueKey];
+          if (isNumber(model)) this.setSetting(valueKey, model);
+        }
       } else if (key === "chargeEfficiency") {
         if (value === null) this.setSetting(key, null);
         else if (isNumber(value) && value >= 0.5 && value <= 1) this.setSetting(key, value);
@@ -602,7 +609,70 @@ export class TripStore {
         this.setSetting(key, value);
       }
     }
+    if (this.capacities() !== before) this.repriceEnergy();
     return this.getSettings();
+  }
+
+  // The battery and tank sizes the container knows for the model, or {}.
+  capacityHint() {
+    return this.getSetting("_prices", null)?.capacityHint ?? {};
+  }
+
+  // What every stored kWh and litre depends on, to tell when they need working out again.
+  capacities() {
+    const s = this.getSettings();
+    return JSON.stringify([s.batteryKwh, s.tankLitres, s.chargeEfficiency]);
+  }
+
+  // Works out every stored trip's and charge's kWh and litres again at today's battery and tank
+  // sizes, so a corrected capacity reaches the past too. Prices stay those of the day.
+  repriceEnergy() {
+    const settings = this.getSettings();
+    const now = this.now().toISOString();
+    const batteryKwh = settings.batteryKwh;
+    const efficiency = settings.chargeEfficiency ?? DEFAULT_CHARGE_EFFICIENCY;
+    for (const r of this.rows(`SELECT id, soc_start, soc_end, kwh FROM charges`)) {
+      const kwh = isNumber(batteryKwh) ? round(((r.soc_end - r.soc_start) / 100) * batteryKwh / efficiency) : null;
+      if (kwh !== r.kwh) this.run(`UPDATE charges SET kwh = ?, updated_at = ? WHERE id = ?`, kwh, now, r.id);
+    }
+    const trips = this.rows(`SELECT * FROM trips`).map(tripFromRow);
+    const sized = trips.map((t) => computeTrip(t, settings));
+    const recent = sized.filter((t) => !t.deletedAt).sort((a, b) => ms(b.endAt) - ms(a.endAt)).slice(0, 100);
+    const evRate = round(learnEvRate(recent), 3);
+    this.setSetting("_evRate", evRate);
+    for (const t of trips) {
+      const c = computeTrip(t, { ...settings, evRate });
+      this.run(
+        `UPDATE trips SET kwh = ?, litres = ?, ev_km = ?, petrol_km = ? WHERE id = ?`,
+        c.kwh,
+        c.litres,
+        c.evKm,
+        c.petrolKm,
+        t.id,
+      );
+    }
+    if (trips.length) this.setSetting("_tripsChangedAt", now);
+  }
+
+  // Puts a measured battery back on the model's size, and a measured tank too where it is out of
+  // CAPACITY_BOUNDS of the model's, forgets the readings that got them there, and prices the log
+  // again.
+  repairCapacities() {
+    const hint = this.capacityHint();
+    this.run(`DELETE FROM settings WHERE key = '_batteryReadings'`);
+    if (isNumber(hint.batteryKwh) && this.getSetting("batterySource") === "measured") {
+      this.setSetting("batteryKwh", hint.batteryKwh);
+      this.setSetting("batterySource", "model");
+    }
+    if (isNumber(hint.tankLitres)) {
+      const readings = this.getSetting("_tankReadings", []);
+      this.setSetting("_tankReadings", readings.filter((r) => plausibleCapacity(r, hint.tankLitres)));
+      if (this.getSetting("tankSource") === "measured" && !plausibleCapacity(this.getSetting("tankLitres"), hint.tankLitres)) {
+        this.setSetting("tankLitres", hint.tankLitres);
+        this.setSetting("tankSource", "model");
+      }
+    }
+    this.repriceEnergy();
   }
 
   // --- snapshots ---------------------------------------------------------------------------
@@ -1082,23 +1152,20 @@ export class TripStore {
 
   runCalibration(energy) {
     const state = {
-      batteryReadings: this.getSetting("_batteryReadings", []),
       tankReadings: this.getSetting("_tankReadings", []),
-      batteryKwh: this.getSetting("batteryKwh"),
       tankLitres: this.getSetting("tankLitres"),
-      batterySource: this.getSetting("batterySource", "model"),
       tankSource: this.getSetting("tankSource", "model"),
       lastEnergyAt: this.getSetting("_lastEnergyAt"),
+      hint: this.capacityHint(),
     };
+    const before = this.capacities();
     const snapshots = this.rows(`SELECT * FROM snapshots ORDER BY at DESC LIMIT 400`).map(snapshotFromRow).reverse();
     const next = calibrate(snapshots, energy, state);
-    this.setSetting("_batteryReadings", next.batteryReadings);
     this.setSetting("_tankReadings", next.tankReadings);
     this.setSetting("_lastEnergyAt", next.lastEnergyAt);
-    if (next.batteryKwh != null) this.setSetting("batteryKwh", next.batteryKwh);
     if (next.tankLitres != null) this.setSetting("tankLitres", next.tankLitres);
-    this.setSetting("batterySource", next.batterySource);
     this.setSetting("tankSource", next.tankSource);
+    if (this.capacities() !== before) this.repriceEnergy();
     return next;
   }
 

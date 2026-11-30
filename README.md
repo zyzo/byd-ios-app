@@ -115,7 +115,7 @@ The Worker keeps a trip and energy log in the SQLite of the same Durable Object 
 - turns each power-on → power-off pair with at least 1 km into a trip (`source: "car"`), and an odometer jump between two power-off reports into a `coarse` trip;
 - works out km, kWh (battery drop × capacity), litres (fuel drop × tank), the electric and petrol km (a learnt kWh/km rate splits mixed trips), flags such as `chargedDuringTrip`, `refuelledDuringTrip` and `tooShortToMeasure`, and the cost at the prices in force when the trip closed (a petrol override in settings wins; no cost until a price per kWh is set);
 - attaches the phones' departure and arrival events to the trip they overlap (within 15 minutes), which gives the trip its phone, exact times and locations;
-- calibrates the battery and tank sizes from `/energy` against the percentage drops over the same 50 km, adopting a measured value after three readings within 10 % unless you set one by hand.
+- calibrates the tank size from `/energy` against the fuel gauge's drop over the same 50 km, adopting a measured value after three readings within 10 % unless you set one by hand, and ignoring a reading outside 70–110 % of the tank known for the model. The battery stays on the size known for the model (or yours, if you set one): BYD's kWh figure leaves out what the engine puts back into a hybrid's battery, so it can't measure it. Whenever a size changes, the stored trips and charges are worked out again at the new one.
 
 Routes the Worker answers itself (same bearer token; everything else still goes to `server.py`):
 
