@@ -4,6 +4,7 @@ struct HomeView: View {
     @State private var model = CarViewModel()
     @State private var showingBluetooth = false
     @State private var showingTrips = false
+    @State private var confirming: Confirmation?
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -31,6 +32,22 @@ struct HomeView: View {
                 model.runHandoff()
                 Task { await model.loadOnOpen() }
             }
+        }
+        .confirmationDialog(
+            confirming?.title ?? "",
+            isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
+            titleVisibility: .visible,
+            presenting: confirming
+        ) { confirmation in
+            Button(confirmation.button, role: confirmation == .honk ? .destructive : nil) {
+                switch confirmation {
+                case .openWindows, .closeWindows: model.toggleWindows()
+                case .honk: model.honk()
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { confirmation in
+            Text(confirmation.message)
         }
         .sheet(isPresented: $showingTrips) {
             TripsSheet(store: model.trips, logger: model.tripLogger)
@@ -115,7 +132,7 @@ struct HomeView: View {
                     detail: s.windowsOpen == true ? "Vent 10%" : nil,
                     active: s.windowsOpen == true,
                     busy: model.pending.contains(.windows),
-                    action: model.toggleWindows
+                    action: { confirming = s.windowsOpen == true ? .closeWindows : .openWindows }
                 )
                 ControlTile(
                     title: "A/C",
@@ -131,7 +148,7 @@ struct HomeView: View {
                     detail: model.pending.contains(.honk) ? "Horn & lights…" : nil,
                     active: model.pending.contains(.honk),
                     bluetooth: overBluetooth(.honk),
-                    action: model.honk
+                    action: { confirming = .honk }
                 )
             }
 
@@ -225,5 +242,33 @@ struct HomeView: View {
         if s.acOn == true { return "A/C on" }
         if s.charging == true { return "Charging" }
         return "Parked"
+    }
+}
+
+private enum Confirmation {
+    case openWindows, closeWindows, honk
+
+    var title: String {
+        switch self {
+        case .openWindows: "Open the windows?"
+        case .closeWindows: "Close the windows?"
+        case .honk: "Honk the horn?"
+        }
+    }
+
+    var button: String {
+        switch self {
+        case .openWindows: "Open windows"
+        case .closeWindows: "Close windows"
+        case .honk: "Honk"
+        }
+    }
+
+    var message: String {
+        switch self {
+        case .openWindows: "The windows will open to vent the car."
+        case .closeWindows: "The windows will close."
+        case .honk: "The horn will sound and the lights will flash."
+        }
     }
 }
