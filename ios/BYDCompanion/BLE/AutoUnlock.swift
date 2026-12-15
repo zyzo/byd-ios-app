@@ -162,8 +162,10 @@ final class AutoUnlock {
         Task {
             do {
                 try await link.send(.unlock)
+                BluetoothCommandLog.record(.unlock, from: .autounlock, result: "confirmed")
                 CarNotifications.post("Unlocked as you walked up")
             } catch BleCarLink.CommandError.unconfirmed {
+                BluetoothCommandLog.record(.unlock, from: .autounlock, result: "not_confirmed")
                 CarNotifications.post("Sent unlock as you walked up, but the car didn't confirm. Check the car.")
             } catch {
                 CarNotifications.post("Auto-unlock didn't go through: \(error.localizedDescription)")

@@ -26,6 +26,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 import httpx
 from dotenv import load_dotenv
@@ -923,7 +924,7 @@ async def refresh_after_command() -> None:
         log.warning("Refresh after command failed: %s", e)
 
 
-async def run_command(name: str, body: ClimateRequest) -> bool:
+async def run_command(name: str, body: ClimateRequest, sender: str = "unknown") -> bool:
     """Sends one command and waits for BYD to confirm it. Returns whether it did."""
     send, projections = COMMANDS[name]
     client = await ensure_client()
@@ -950,7 +951,7 @@ async def run_command(name: str, body: ClimateRequest) -> bool:
             # BYD sometimes answers "Service error (1008)" although the car did act: ask it to report.
             asyncio.create_task(refresh_after_command())
             raise
-    log.info("Command %s: %s", name, "confirmed" if success else "not confirmed")
+    log.info("Command %s from %s: %s", name, sender, "confirmed" if success else "not confirmed")
     if name != "honk":
         asyncio.create_task(refresh_after_command())
     return success
@@ -960,28 +961,46 @@ async def run_command(name: str, body: ClimateRequest) -> bool:
 _background_commands: set[asyncio.Task] = set()
 
 
-async def _run_command_in_background(name: str, body: ClimateRequest) -> None:
+async def _run_command_in_background(name: str, body: ClimateRequest, sender: str) -> None:
     try:
-        await run_command(name, body)
+        await run_command(name, body, sender)
     except Exception as e:  # noqa: BLE001
-        log.warning("Command %s failed: %s", name, e)
+        log.warning("Command %s from %s failed: %s", name, sender, e)
+
+
+def command_sender(source: str, phone: str, client_ip: str) -> str:
+    """Who sent a command, for the log: the app's source and phone name, or the caller's IP."""
+    source = source.strip()[:40] or "unknown source"
+    phone = unquote(phone).strip()[:80]
+    return f"{source} on {phone}" if phone else f"{source} at {client_ip or '?'}"
 
 
 @app.post("/command/{name}", dependencies=[Depends(require_token)])
-async def command(name: str, body: ClimateRequest | None = None, wait: bool = True) -> dict:
+async def command(
+    name: str,
+    body: ClimateRequest | None = None,
+    wait: bool = True,
+    x_command_source: str = Header(default=""),
+    x_phone_name: str = Header(default=""),
+    cf_connecting_ip: str = Header(default=""),
+) -> dict:
     """With wait=false (the widget), answers as soon as the command is accepted and sends it
-    in the background: a widget extension is suspended long before BYD confirms anything."""
+    in the background: a widget extension is suspended long before BYD confirms anything.
+    The Worker keeps the full log of commands (GET /commands); this only names the sender in the log."""
+    sender = command_sender(x_command_source, x_phone_name, cf_connecting_ip)
     if name not in COMMANDS:
+        log.info("Unknown command %s from %s", name, sender)
         raise HTTPException(status_code=404, detail=f"Unknown command {name}")
     body = body or ClimateRequest()
     if not wait:
-        task = asyncio.create_task(_run_command_in_background(name, body))
+        task = asyncio.create_task(_run_command_in_background(name, body, sender))
         _background_commands.add(task)
         task.add_done_callback(_background_commands.discard)
-        log.info("Command %s accepted", name)
+        log.info("Command %s from %s accepted", name, sender)
         return {"command": name, "accepted": True}
+    log.info("Command %s from %s received", name, sender)
     try:
-        success = await run_command(name, body)
+        success = await run_command(name, body, sender)
     except (BydApiError, ValueError) as e:
         raise HTTPException(status_code=502, detail=str(e)) from e
     return {"command": name, "success": success}

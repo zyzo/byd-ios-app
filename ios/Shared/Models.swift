@@ -138,6 +138,20 @@ enum CarCommand: String {
     }
 }
 
+/// What sent a command, for the command log on the server.
+enum CommandSource: String, Codable {
+    /// A key on the app's home screen.
+    case app
+    /// A widget key, sent to the server by the widget extension.
+    case widget
+    /// A widget key the app ran when it opened, over Bluetooth or else the cloud.
+    case handoff
+    /// The Lock button on the "car left unlocked" notification.
+    case notification
+    case autolock
+    case autounlock
+}
+
 /// One control on the home screen; used to track which one is busy.
 enum Control: Hashable {
     case lock, trunk, windows, ac, honk

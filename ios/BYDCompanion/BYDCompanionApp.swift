@@ -63,7 +63,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         let link = AppServices.shared.ble
         link.note("Lock tapped on the left-unlocked notification")
         do {
-            let confirmed = try await CarAPI().run(.lock)
+            let confirmed = try await CarAPI().run(.lock, from: .notification)
             link.note("Cloud lock \(confirmed ? "confirmed" : "sent, not confirmed")")
             CarNotifications.post(confirmed ? "Locked." : "Sent lock, but BYD didn't confirm it. Check the car.")
         } catch {
