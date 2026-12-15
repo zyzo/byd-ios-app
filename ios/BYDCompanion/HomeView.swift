@@ -4,6 +4,7 @@ struct HomeView: View {
     @State private var model = CarViewModel()
     @State private var showingBluetooth = false
     @State private var showingTrips = false
+    @State private var showingHistory = false
     @State private var confirming: Confirmation?
     @Environment(\.scenePhase) private var scenePhase
 
@@ -31,6 +32,7 @@ struct HomeView: View {
                 model.ble.connect()
                 model.runHandoff()
                 Task { await model.loadOnOpen() }
+                Task { await BluetoothCommandLog.upload() }
             }
         }
         .confirmationDialog(
@@ -49,6 +51,9 @@ struct HomeView: View {
             Button("Cancel", role: .cancel) {}
         } message: { confirmation in
             Text(confirmation.message)
+        }
+        .sheet(isPresented: $showingHistory) {
+            CommandHistorySheet()
         }
         .sheet(isPresented: $showingTrips) {
             TripsSheet(store: model.trips, logger: model.tripLogger)
@@ -76,6 +81,13 @@ struct HomeView: View {
                 .padding(.top, 4)
             }
             Spacer()
+            Button { showingHistory = true } label: {
+                Image(systemName: "clock.arrow.circlepath")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(Theme.muted)
+                    .frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("Command history")
         }
     }
 

@@ -22,7 +22,7 @@ struct CarCommandIntent: AppIntent {
         // iOS keeps the extension awake only while perform() runs, so wait here until the
         // server has the command; it then sends it to the car whatever happens to us.
         // WidgetKit redraws once this returns, showing the state the command should give.
-        if (try? await CarAPI().dispatch(command)) != nil {
+        if (try? await CarAPI().dispatch(command, from: .widget)) != nil {
             RecentCommands.record(command)
         }
         return .result()

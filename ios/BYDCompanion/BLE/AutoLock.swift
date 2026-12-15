@@ -345,8 +345,10 @@ final class AutoLock {
             do {
                 try await link.send(.lock)
                 if AppConfig.demo { DemoCar.apply(.lock) }
+                BluetoothCommandLog.record(.lock, from: .autolock, result: "confirmed")
                 CarNotifications.post("Locked as you walked away")
             } catch BleCarLink.CommandError.unconfirmed {
+                BluetoothCommandLog.record(.lock, from: .autolock, result: "not_confirmed")
                 CarNotifications.post("Sent lock as you walked away, but the car didn't confirm. Check the car.")
             } catch {
                 CarNotifications.post("Auto-lock didn't go through: \(error.localizedDescription)")

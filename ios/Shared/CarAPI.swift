@@ -26,7 +26,7 @@ struct CarAPI {
     }
 
     /// Sends a command to the car. Returns whether BYD confirmed it.
-    func run(_ command: CarCommand, temperature: Double = 21, minutes: Int = 20) async throws -> Bool {
+    func run(_ command: CarCommand, from source: CommandSource, temperature: Double = 21, minutes: Int = 20) async throws -> Bool {
         if AppConfig.demo {
             try await Task.sleep(for: .milliseconds(600))
             await DemoCar.apply(command)
@@ -36,13 +36,14 @@ struct CarAPI {
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(ClimateBody(temperature: temperature, minutes: minutes))
+        Self.label(&request, source)
         let result: CommandResult = try await send(request)
         return result.success
     }
 
     /// Hands a command to the server and returns once it is accepted, without waiting for
     /// BYD to confirm it. For the widget, whose extension is suspended long before that.
-    func dispatch(_ command: CarCommand) async throws {
+    func dispatch(_ command: CarCommand, from source: CommandSource) async throws {
         if AppConfig.demo {
             await DemoCar.apply(command)
             return
@@ -53,7 +54,35 @@ struct CarAPI {
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(ClimateBody(temperature: 21, minutes: 20))
+        Self.label(&request, source)
         let _: Empty = try await send(request, timeout: 20)
+    }
+
+    /// Tells the server who sends a command, for the command log (GET /commands). Each request
+    /// gets an id of its own, so a retry of the same request shows up as one.
+    private static func label(_ request: inout URLRequest, _ source: CommandSource) {
+        request.setValue(source.rawValue, forHTTPHeaderField: "X-Command-Source")
+        request.setValue(UUID().uuidString, forHTTPHeaderField: "X-Command-Id")
+        request.setValue(PhoneIdentity.id, forHTTPHeaderField: "X-Phone-Id")
+        // Header values must be ASCII; phone names often aren't ("Antoine’s iPhone").
+        let name = PhoneIdentity.name.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+        request.setValue(name, forHTTPHeaderField: "X-Phone-Name")
+    }
+
+    /// The most recent commands sent to the car, cloud and Bluetooth, newest first.
+    func commandHistory(limit: Int = 100) async throws -> [CommandLogEntry] {
+        if AppConfig.demo { return [] }
+        var components = URLComponents(url: try endpoint("commands"), resolvingAgainstBaseURL: false)!
+        components.queryItems = [URLQueryItem(name: "limit", value: String(limit))]
+        let response: CommandHistoryResponse = try await send(URLRequest(url: components.url!))
+        return response.commands
+    }
+
+    /// Reports commands the app sent straight to the car over Bluetooth, which the server never sees.
+    func reportBluetoothCommands(_ entries: [BluetoothCommandReport]) async throws {
+        if AppConfig.demo { return }
+        let body = BluetoothCommandsBody(phoneId: PhoneIdentity.id, phoneName: PhoneIdentity.name, entries: entries)
+        let _: Empty = try await send(try post("commands/log", body))
     }
 
     // Trip log (see README, "Trip log"). The Worker answers these itself.

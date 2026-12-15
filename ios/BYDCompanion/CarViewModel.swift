@@ -112,14 +112,19 @@ final class CarViewModel {
         }
     }
 
-    /// Sends any command, showing the expected result like the on-screen keys do.
-    func run(_ command: CarCommand) {
-        perform(command.control, command) { $0.apply(command) }
+    /// Sends a command a widget key handed over, showing the expected result like the on-screen keys do.
+    private func run(_ command: CarCommand) {
+        perform(command.control, command, from: .handoff) { $0.apply(command) }
     }
 
     /// Sends the command, then shows the expected result right away and
     /// re-reads the car a few seconds later to confirm it.
-    private func perform(_ control: Control, _ command: CarCommand, expected: @escaping (inout CarStatus) -> Void) {
+    private func perform(
+        _ control: Control,
+        _ command: CarCommand,
+        from source: CommandSource = .app,
+        expected: @escaping (inout CarStatus) -> Void
+    ) {
         guard !pending.contains(control) else { return }
         pending.insert(control)
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
@@ -128,7 +133,7 @@ final class CarViewModel {
         Task {
             defer { pending.remove(control) }
             do {
-                guard try await send(command) else {
+                guard try await send(command, from: source) else {
                     errorMessage = "The car didn't confirm “\(command.label)”."
                     return
                 }
@@ -152,19 +157,22 @@ final class CarViewModel {
 
     /// Direct Bluetooth when connected and supported, otherwise BYD's cloud.
     /// An unconfirmed Bluetooth command is not retried over the cloud: the car may already have acted.
-    private func send(_ command: CarCommand) async throws -> Bool {
+    /// Bluetooth commands are reported to the server's command log; cloud ones it logs itself.
+    private func send(_ command: CarCommand, from source: CommandSource) async throws -> Bool {
         if let control = command.bleControl, ble.state == .ready {
             do {
                 try await ble.send(control)
                 if AppConfig.demo { DemoCar.apply(command) }
+                BluetoothCommandLog.record(command, from: source, result: "confirmed")
                 return true
             } catch BleCarLink.CommandError.unconfirmed {
+                BluetoothCommandLog.record(command, from: source, result: "not_confirmed")
                 throw BleCarLink.CommandError.unconfirmed
             } catch {
                 // Not sent or refused over Bluetooth: fall through to the cloud.
             }
         }
-        return try await api.run(command)
+        return try await api.run(command, from: source)
     }
 
     private func refreshSoon() {

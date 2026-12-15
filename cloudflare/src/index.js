@@ -1,4 +1,5 @@
 import { Container, getContainer } from "@cloudflare/containers";
+import { CommandLog, commandResult } from "./commands.js";
 import { TripStore } from "./trips.js";
 
 // Settings the container gets from the Worker's vars and secrets (see wrangler.jsonc).
@@ -20,7 +21,8 @@ const SETTINGS = [
 // connection that feeds its cache. The cron trigger below keeps it from idling out.
 //
 // The same Durable Object also owns the trip log: its SQLite holds the snapshots pulled from
-// the container, the trips derived from them, the phones' events, settings and the car lease.
+// the container, the trips derived from them, the phones' events, settings and the car lease,
+// and the log of every command sent to the car (commands.js).
 export class BydServer extends Container {
   defaultPort = 8080;
   sleepAfter = "1h";
@@ -29,15 +31,57 @@ export class BydServer extends Container {
     super(ctx, env);
     this.envVars = Object.fromEntries(SETTINGS.filter((k) => env[k] !== undefined).map((k) => [k, env[k]]));
     this.trips = new TripStore(ctx.storage.sql);
+    this.commands = new CommandLog(ctx.storage.sql);
   }
 
   async fetch(request) {
     const url = new URL(request.url);
-    if (url.pathname === "/trips/sync" && request.method === "POST") {
+    const path = url.pathname.replace(/\/+$/, "");
+    if (path === "/trips/sync" && request.method === "POST") {
+      this.commands.prune();
       return Response.json(await this.syncTrips());
+    }
+    const command = path.match(/^\/command\/([^/]+)$/);
+    if (command && request.method === "POST") {
+      return this.forwardCommand(request, command[1]);
+    }
+    if (path === "/commands" && request.method === "GET") {
+      const limit = Math.min(Math.max(Number(url.searchParams.get("limit")) || 100, 1), 500);
+      return Response.json(this.commands.list({ limit }));
+    }
+    if (path === "/commands/log" && request.method === "POST") {
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return Response.json({ detail: "Bad JSON body" }, { status: 400 });
+      }
+      return Response.json(this.commands.report(body ?? {}));
     }
     const handled = await this.trips.handle(request);
     return handled ?? super.fetch(request);
+  }
+
+  // Records the command, passes it to the container, then records what the container answered.
+  async forwardCommand(request, name) {
+    const id = this.commands.start(request, name);
+    let response;
+    try {
+      response = await super.fetch(request);
+    } catch (error) {
+      this.commands.finish(id, { status: 0, result: "failed", detail: String(error) });
+      throw error;
+    }
+    const body = await response
+      .clone()
+      .json()
+      .catch(() => null);
+    this.commands.finish(id, {
+      status: response.status,
+      result: commandResult(response.status, body),
+      detail: response.ok ? null : body?.detail,
+    });
+    return response;
   }
 
   // Pulls new snapshots, prices and (hourly) energy figures from the container into SQLite.
