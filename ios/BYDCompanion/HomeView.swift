@@ -41,6 +41,7 @@ struct HomeView: View {
         ) { confirmation in
             Button(confirmation.button, role: confirmation == .honk ? .destructive : nil) {
                 switch confirmation {
+                case .openTrunk, .closeTrunk: model.toggleTrunk()
                 case .openWindows, .closeWindows: model.toggleWindows()
                 case .honk: model.honk()
                 }
@@ -124,7 +125,7 @@ struct HomeView: View {
                     active: s.trunkOpen == true,
                     busy: model.pending.contains(.trunk),
                     bluetooth: overBluetooth(s.trunkOpen == true ? .trunkClose : .trunkOpen),
-                    action: model.toggleTrunk
+                    action: { confirming = s.trunkOpen == true ? .closeTrunk : .openTrunk }
                 )
                 ControlTile(
                     title: "Windows",
@@ -246,10 +247,12 @@ struct HomeView: View {
 }
 
 private enum Confirmation {
-    case openWindows, closeWindows, honk
+    case openTrunk, closeTrunk, openWindows, closeWindows, honk
 
     var title: String {
         switch self {
+        case .openTrunk: "Open the trunk?"
+        case .closeTrunk: "Close the trunk?"
         case .openWindows: "Open the windows?"
         case .closeWindows: "Close the windows?"
         case .honk: "Honk the horn?"
@@ -258,6 +261,8 @@ private enum Confirmation {
 
     var button: String {
         switch self {
+        case .openTrunk: "Open trunk"
+        case .closeTrunk: "Close trunk"
         case .openWindows: "Open windows"
         case .closeWindows: "Close windows"
         case .honk: "Honk"
@@ -266,6 +271,8 @@ private enum Confirmation {
 
     var message: String {
         switch self {
+        case .openTrunk: "The trunk will open."
+        case .closeTrunk: "The trunk will close."
         case .openWindows: "The windows will open to vent the car."
         case .closeWindows: "The windows will close."
         case .honk: "The horn will sound and the lights will flash."

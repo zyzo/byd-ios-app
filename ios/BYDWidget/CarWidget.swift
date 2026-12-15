@@ -1,8 +1,8 @@
 import SwiftUI
 import WidgetKit
 
-/// Full-width (medium) Home Screen widget: battery, range, lock state and lock and
-/// trunk buttons that send commands without opening the app.
+/// Full-width (medium) Home Screen widget: battery, range, lock state and a lock
+/// button that sends its command without opening the app.
 struct CarWidget: Widget {
     static let kind = "CarWidget"
 
@@ -12,7 +12,7 @@ struct CarWidget: Widget {
                 .containerBackground(Theme.card, for: .widget)
         }
         .configurationDisplayName(AppConfig.displayName)
-        .description("Battery, range and lock state, with lock and trunk buttons.")
+        .description("Battery, range and lock state, with a lock button.")
         .supportedFamilies([.systemMedium])
         .contentMarginsDisabled()
     }
@@ -101,17 +101,11 @@ struct CarWidgetView: View {
 
             Spacer(minLength: 10)
 
-            HStack(spacing: 8) {
-                commandButton(locked ? "Locked" : "Lock",
-                              systemImage: locked ? "lock.fill" : "lock.open.fill",
-                              active: locked && lockKnown,
-                              command: locked ? .unlock : .lock)
-                commandButton("Trunk",
-                              systemImage: "car.side.rear.open",
-                              active: s.trunkOpen ?? false,
-                              command: s.trunkOpen ?? false ? .trunkClose : .trunkOpen)
-            }
-            .disabled(entry.offline)
+            commandButton(locked ? "Locked" : "Lock",
+                          systemImage: locked ? "lock.fill" : "lock.open.fill",
+                          active: locked && lockKnown,
+                          command: locked ? .unlock : .lock)
+                .disabled(entry.offline)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 18)
