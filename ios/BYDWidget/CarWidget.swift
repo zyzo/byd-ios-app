@@ -85,6 +85,8 @@ struct CarWidgetView: View {
                         .font(.system(size: 11))
                         .foregroundStyle(Theme.muted)
                 }
+                // While a key's command is on its way iOS shimmers this, so the tap shows it registered.
+                .invalidatableContent()
             }
 
             Spacer(minLength: 8)
@@ -153,6 +155,7 @@ struct CarWidgetView: View {
         let bluetooth = entry.bluetooth && command.worksOverBluetooth
         let label = Image(systemName: systemImage)
             .font(.system(size: 19, weight: .semibold))
+            .invalidatableContent()
             .frame(maxWidth: .infinity)
             .frame(height: 44)
             .overlay(alignment: .topTrailing) {
