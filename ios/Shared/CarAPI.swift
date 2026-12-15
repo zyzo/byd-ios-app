@@ -10,13 +10,14 @@ struct CarAPI {
         var errorDescription: String? { message }
     }
 
-    func status(refresh: Bool = false) async throws -> CarStatus {
+    /// The widget passes a short `timeout`: iOS keeps its keys frozen until the timeline it asks for arrives.
+    func status(refresh: Bool = false, timeout: TimeInterval = 90) async throws -> CarStatus {
         if AppConfig.demo { return await DemoCar.status }
         var components = URLComponents(url: try endpoint("status"), resolvingAgainstBaseURL: false)!
         if refresh {
             components.queryItems = [URLQueryItem(name: "refresh", value: "true")]
         }
-        return try await send(URLRequest(url: components.url!))
+        return try await send(URLRequest(url: components.url!), timeout: timeout)
     }
 
     /// Downloads the Bluetooth key the Mac provisioned (provision_ble_key.py).
@@ -55,7 +56,8 @@ struct CarAPI {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(ClimateBody(temperature: 21, minutes: 20))
         Self.label(&request, source)
-        let _: Empty = try await send(request, timeout: 20)
+        // The widget is frozen, keys and all, until this returns: don't hold it long.
+        let _: Empty = try await send(request, timeout: 8)
     }
 
     /// Tells the server who sends a command, for the command log (GET /commands). Each request

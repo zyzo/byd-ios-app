@@ -44,7 +44,7 @@ struct CarProvider: TimelineProvider {
         let bluetooth = await Self.bluetoothReady()
         CarLinkState.widgetShowsBluetooth = bluetooth
         do {
-            var status = try await api.status()
+            var status = try await api.status(timeout: 10)
             RecentCommands.overlay(on: &status)
             return CarEntry(date: .now, status: status, bluetooth: bluetooth)
         } catch {
