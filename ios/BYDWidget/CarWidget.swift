@@ -115,7 +115,9 @@ struct CarWidgetView: View {
 
     @ViewBuilder
     private var pill: some View {
-        if entry.offline {
+        if entry.commandFailed {
+            pillLabel("No answer, try again", systemImage: "exclamationmark.triangle.fill", tint: Theme.warning)
+        } else if entry.offline {
             pillLabel("No internet", systemImage: "exclamationmark.triangle.fill", tint: Theme.warning)
         } else if entry.status?.charging == true {
             pillLabel("Charging", systemImage: "bolt.fill", tint: Theme.accent)
@@ -150,7 +152,8 @@ struct CarWidgetView: View {
     }
 
     /// One key. While the app is connected to the car over Bluetooth, keys the Bluetooth key can
-    /// send carry a Bluetooth badge and open the app to send that way instead of the cloud.
+    /// send carry a Bluetooth badge and open the app to send that way instead of the cloud. Those are
+    /// links, not intents: iOS opens the app at once, without freezing the widget first.
     private func commandButton(_ title: String, systemImage: String, active: Bool, command: CarCommand) -> some View {
         let bluetooth = entry.bluetooth && command.worksOverBluetooth
         let label = Image(systemName: systemImage)
@@ -169,12 +172,12 @@ struct CarWidgetView: View {
             }
         return Group {
             if bluetooth {
-                Button(intent: CarBluetoothCommandIntent(command)) { label }
+                Link(destination: CarLinkState.handoffURL(command)) { label.widgetKey(active: active) }
             } else {
                 Button(intent: CarCommandIntent(command)) { label }
+                    .buttonStyle(WidgetKeyStyle(active: active))
             }
         }
-        .buttonStyle(WidgetKeyStyle(active: active))
         .accessibilityLabel(title)
         .accessibilityHint(bluetooth ? "Opens the app and sends over Bluetooth" : "")
     }
@@ -185,12 +188,18 @@ private struct WidgetKeyStyle: ButtonStyle {
     var active: Bool
 
     func makeBody(configuration: Configuration) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
         configuration.label
-            .foregroundStyle(active ? Theme.accent : Theme.text)
+            .widgetKey(active: active)
+            .opacity(configuration.isPressed ? 0.6 : 1)
+    }
+}
+
+private extension View {
+    func widgetKey(active: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        return foregroundStyle(active ? Theme.accent : Theme.text)
             .background(shape.fill(active ? Theme.accent.opacity(0.15) : Theme.raised))
             .overlay(shape.strokeBorder(active ? Theme.accent : Theme.raisedBorder, lineWidth: 1))
-            .opacity(configuration.isPressed ? 0.6 : 1)
     }
 }
 

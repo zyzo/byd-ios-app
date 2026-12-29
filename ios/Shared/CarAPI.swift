@@ -57,7 +57,7 @@ struct CarAPI {
         request.httpBody = try JSONEncoder().encode(ClimateBody(temperature: 21, minutes: 20))
         Self.label(&request, source)
         // The widget is frozen, keys and all, until this returns: don't hold it long.
-        let _: Empty = try await send(request, timeout: 8)
+        let _: Empty = try await send(request, timeout: 5)
     }
 
     /// Tells the server who sends a command, for the command log (GET /commands). Each request

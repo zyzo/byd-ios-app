@@ -27,10 +27,10 @@ struct HomeView: View {
         .background(Theme.background.ignoresSafeArea())
         .refreshable { await model.load(refresh: true) }
         .safeAreaInset(edge: .bottom) { errorBanner }
+        .onOpenURL { model.runHandoff($0) }
         .onChange(of: scenePhase, initial: true) { _, phase in
             if phase == .active {
                 model.ble.connect()
-                model.runHandoff()
                 Task { await model.loadOnOpen() }
                 Task { await BluetoothCommandLog.upload() }
             }
