@@ -32,7 +32,7 @@ import httpx
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel
-from pybyd import BydApiError, BydClient, BydConfig
+from pybyd import BydApiError, BydClient, BydConfig, BydDataUnavailableError
 from pybyd._state_engine import ProjectionSpec
 from pybyd.car import BydCar
 from pybyd.models import ClimateStartParams, minutes_to_time_span
@@ -402,8 +402,13 @@ async def _refresh(reason: str) -> bool:
     except TimeoutError:
         rt = None
         log.warning("Refresh (%s): no report within %.0fs", reason, REFRESH_HARD_CAP)
+    except BydDataUnavailableError as e:
+        rt = None  # the car is asleep or out of reach: keep what we have
+        log.info("Refresh (%s): %s", reason, e.code)
     finally:
         _refresh_ctx.reset(token)
+    if rt is None and cache_timestamp() is None:
+        rt = await client.get_vehicle_realtime(state.vin)  # nothing cached yet: take BYD's last snapshot
     if rt is not None:
         await merge_realtime(rt, "poll")
     await update_hvac()
