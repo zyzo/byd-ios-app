@@ -131,7 +131,7 @@ final class AutoLock {
     func enable() {
         isOn = true
         defaults.set(true, forKey: Keys.wanted)
-        CarNotifications.requestQuietPermission()
+        CarNotifications.requestAlertPermission()
         link.note("Auto-lock switched on (beyond ≈\(AutoUnlock.label(distance)))")
         if link.state == .ready { sessionStarted() }
     }

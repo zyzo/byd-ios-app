@@ -31,6 +31,8 @@ struct HomeView: View {
         .onChange(of: scenePhase, initial: true) { _, phase in
             if phase == .active {
                 model.ble.connect()
+                // Phones that switched these on earlier only have the quiet permission.
+                if model.autoLock.isOn || model.autoUnlock.isOn { CarNotifications.requestAlertPermission() }
                 Task { await model.loadOnOpen() }
                 Task { await BluetoothCommandLog.upload() }
             }
