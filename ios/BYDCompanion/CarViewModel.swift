@@ -94,11 +94,11 @@ final class CarViewModel {
         errorMessage = nil
     }
 
-    /// Runs the command a widget key handed to the app, if any. The widget only does that while
+    /// Runs the command from a widget key's link. The widget only does that while
     /// the car is reachable over Bluetooth, so wait a moment for the link if it isn't ready yet
     /// (iOS may have just relaunched the app); failing that, `send` falls back to the cloud.
-    func runHandoff() {
-        guard let command = CarLinkState.takeHandoff() else { return }
+    func runHandoff(_ url: URL) {
+        guard let command = CarLinkState.handoffCommand(from: url) else { return }
         Task {
             if command.bleControl != nil, ble.hasKey {
                 ble.connect()

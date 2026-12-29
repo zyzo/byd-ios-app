@@ -7,8 +7,7 @@ enum CarLinkState {
 
     private static let defaults = UserDefaults(suiteName: AppConfig.appGroup)
     private static let readyKey = "link.ready"
-    private static let handoffKey = "link.handoff"
-    private static let handoffDateKey = "link.handoffDate"
+    private static let handoffScheme = "byd-companion-widget"
     private static let widgetShowsKey = "link.widgetShows"
 
     /// True while the app holds an authenticated Bluetooth session with the car.
@@ -25,20 +24,16 @@ enum CarLinkState {
         set { defaults?.set(newValue, forKey: widgetShowsKey) }
     }
 
-    /// A command tapped on the widget while the car was reachable over Bluetooth,
-    /// for the app to run when it opens. Forgotten after 30 s.
-    static func handOff(_ command: CarCommand) {
-        defaults?.set(command.rawValue, forKey: handoffKey)
-        defaults?.set(Date.now.timeIntervalSinceReferenceDate, forKey: handoffDateKey)
+    /// The link behind a widget key while the car is reachable over Bluetooth: opens the app,
+    /// which sends the command. The scheme is deliberately not registered in Info.plist. iOS
+    /// gives a widget's links to its own app regardless, and no web page or other app can
+    /// then use one to unlock the car.
+    static func handoffURL(_ command: CarCommand) -> URL {
+        URL(string: "\(handoffScheme)://command/\(command.rawValue)")!
     }
 
-    static func takeHandoff() -> CarCommand? {
-        defer {
-            defaults?.removeObject(forKey: handoffKey)
-            defaults?.removeObject(forKey: handoffDateKey)
-        }
-        guard let raw = defaults?.string(forKey: handoffKey), let command = CarCommand(rawValue: raw) else { return nil }
-        let since = Date(timeIntervalSinceReferenceDate: defaults?.double(forKey: handoffDateKey) ?? 0)
-        return Date.now.timeIntervalSince(since) < 30 ? command : nil
+    static func handoffCommand(from url: URL) -> CarCommand? {
+        guard url.scheme == handoffScheme, url.host() == "command" else { return nil }
+        return CarCommand(rawValue: url.lastPathComponent)
     }
 }

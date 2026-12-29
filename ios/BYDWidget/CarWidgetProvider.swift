@@ -7,6 +7,8 @@ struct CarEntry: TimelineEntry {
     var offline = false
     /// The app is connected to the car over Bluetooth: its keys open the app to send that way.
     var bluetooth = false
+    /// The key just tapped got no answer from the server.
+    var commandFailed = false
 }
 
 /// Reads the car from the server for each timeline refresh. Commands sent from
@@ -28,6 +30,10 @@ struct CarProvider: TimelineProvider {
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<CarEntry>) -> Void) {
+        if let timeline = afterTap() {
+            completion(timeline)
+            return
+        }
         Task {
             let entry = await entry()
             var next = Calendar.current.date(byAdding: .minute, value: entry.offline ? 5 : 15, to: .now)!
@@ -37,6 +43,28 @@ struct CarProvider: TimelineProvider {
                 next = min(next, overlayEnd.addingTimeInterval(5))
             }
             completion(Timeline(entries: [entry], policy: .after(next)))
+        }
+    }
+
+    /// The redraw right after a key's intent, from what is already known. iOS ignores every tap on
+    /// the widget, even the one that opens the app, until this redraw is done: no network here.
+    private func afterTap() -> Timeline<CarEntry>? {
+        guard let result = RecentCommands.takeTapResult(), var status = RecentCommands.lastKnown else { return nil }
+        RecentCommands.overlay(on: &status)
+        let bluetooth = CarLinkState.ready && CarLinkState.widgetShowsBluetooth == true
+        let entry = CarEntry(date: .now, status: status, bluetooth: bluetooth)
+        switch result {
+        case .sent:
+            let next = (RecentCommands.overlayEnd ?? .now).addingTimeInterval(5)
+            return Timeline(entries: [entry], policy: .after(next))
+        case .failed:
+            // The command may still have reached the car, so read it again soon. The second entry
+            // clears the message even if iOS puts that read off.
+            var failed = entry
+            failed.commandFailed = true
+            var cleared = entry
+            cleared.date = .now.addingTimeInterval(60)
+            return Timeline(entries: [failed, cleared], policy: .after(.now.addingTimeInterval(30)))
         }
     }
 
@@ -70,8 +98,31 @@ enum RecentCommands {
     private static let commandKey = "widget.lastCommand"
     private static let commandDateKey = "widget.lastCommandDate"
     private static let statusKey = "widget.lastStatus"
+    private static let tapResultKey = "widget.tapResult"
+    private static let tapResultDateKey = "widget.tapResultDate"
     /// BYD's cached status can lag a command by a while.
     private static let overlayWindow: TimeInterval = 90
+
+    enum TapResult: String {
+        case sent, failed
+    }
+
+    /// How the key tap that is about to redraw the widget went.
+    static var tapResult: TapResult? {
+        get { defaults.string(forKey: tapResultKey).flatMap(TapResult.init) }
+        set {
+            defaults.set(newValue?.rawValue, forKey: tapResultKey)
+            defaults.set(Date.now.timeIntervalSinceReferenceDate, forKey: tapResultDateKey)
+        }
+    }
+
+    /// The result of a tap that just finished, once: later refreshes read the server again.
+    static func takeTapResult() -> TapResult? {
+        guard let result = tapResult else { return nil }
+        let at = Date(timeIntervalSinceReferenceDate: defaults.double(forKey: tapResultDateKey))
+        tapResult = nil
+        return Date.now.timeIntervalSince(at) < 5 ? result : nil
+    }
 
     /// When the last command stops being shown over the server's status, if it still is.
     static var overlayEnd: Date? {
