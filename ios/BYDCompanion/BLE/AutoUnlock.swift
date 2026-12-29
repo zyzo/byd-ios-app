@@ -78,7 +78,7 @@ final class AutoUnlock {
     func enable() {
         isOn = true
         defaults.set(true, forKey: Keys.wanted)
-        CarNotifications.requestQuietPermission()
+        CarNotifications.requestAlertPermission()
         link.note("Auto-unlock switched on (≈\(Self.label(distance)))")
     }
 
@@ -174,11 +174,17 @@ final class AutoUnlock {
     }
 }
 
-/// Quiet notifications reporting what auto-unlock and auto-lock did.
+/// Notifications reporting what auto-unlock and auto-lock did, and quiet ones for logged trips.
 enum CarNotifications {
     /// Provisional: no prompt, delivered silently to Notification Centre.
     static func requestQuietPermission() {
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .provisional]) { _, _ in }
+    }
+
+    /// Banners and sound. iOS asks once, including on phones that only have the quiet permission;
+    /// after an answer this does nothing.
+    static func requestAlertPermission() {
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
     }
 
     static let leftUnlockedCategory = "left-unlocked"
@@ -191,10 +197,16 @@ enum CarNotifications {
         UNUserNotificationCenter.current().setNotificationCategories([category])
     }
 
-    static func post(_ body: String, category: String? = nil) {
+    /// `quiet` ones only go to Notification Centre: no banner, no sound.
+    static func post(_ body: String, category: String? = nil, quiet: Bool = false) {
         let content = UNMutableNotificationContent()
         content.title = AppConfig.displayName
         content.body = body
+        if quiet {
+            content.interruptionLevel = .passive
+        } else {
+            content.sound = .default
+        }
         if let category { content.categoryIdentifier = category }
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
     }

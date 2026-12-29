@@ -120,7 +120,7 @@ final class TripLogger {
             var parts = ["\(Int(trip.km.rounded())) km"]
             if trip.litres == 0, trip.kwh > 0 { parts.append("all electric") }
             if let cost = trip.cost { parts.append("≈ " + Money.kdong(cost.total)) }
-            CarNotifications.post("Trip logged: " + parts.joined(separator: ", "))
+            CarNotifications.post("Trip logged: " + parts.joined(separator: ", "), quiet: true)
         }
     }
 

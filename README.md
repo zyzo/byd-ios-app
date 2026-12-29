@@ -180,7 +180,7 @@ In the Bluetooth sheet, turn on **Unlock as I walk up**. It needs no location ac
 
 - When the Bluetooth link to the car drops, the app notes the time. Driving away, connected the whole time, never starts that clock.
 - iOS keeps the reconnect request pending and wakes the app when the car is back in range, even if the app is closed.
-- If the link was gone for at least 5 minutes, the app sends one Bluetooth unlock once the signal stays above the chosen distance (50 cm to 5 m) for 1.5 seconds. Shorter dropouts, such as the signal fading through a wall while you're at home, never unlock. It never unlocks through the cloud, and a quiet notification tells you it happened.
+- If the link was gone for at least 5 minutes, the app sends one Bluetooth unlock once the signal stays above the chosen distance (50 cm to 5 m) for 1.5 seconds. Shorter dropouts, such as the signal fading through a wall while you're at home, never unlock. It never unlocks through the cloud, and a notification tells you it happened.
 - It can't run after you force-quit the app, until you open it again.
 
 The distances are rough guesses from signal strength: walls, pockets and bags change them. The Bluetooth sheet shows the live signal to help you pick one.
@@ -190,7 +190,7 @@ The distances are rough guesses from signal strength: walls, pockets and bags ch
 In the Bluetooth sheet, turn on **Lock as I walk away**. Like auto-unlock, it needs no location access: it only watches the Bluetooth signal while the phone is connected to the car.
 
 - Once the signal has been stronger than the chosen distance (50 cm to 2 m, default 2 m) for a moment, the app knows you were at the car.
-- When the signal then stays weaker than that for 3 seconds, it sends one Bluetooth lock, never through BYD's cloud, and a quiet notification tells you whether the car confirmed it. One lock per visit: it won't lock again until you've been at the car again.
+- When the signal then stays weaker than that for 3 seconds, it sends one Bluetooth lock, never through BYD's cloud, and a notification tells you whether the car confirmed it. One lock per visit: it won't lock again until you've been at the car again.
 - If the Bluetooth link drops before that, it locks when the link comes back within 2 minutes, if you're still beyond the chosen distance.
 - Before locking it asks the server for the car's latest report. If that report is less than 5 minutes old and says the car is on or moving, it doesn't lock and tells you why. If it says a door or the trunk is open, it waits: every 10 seconds it asks the car for a fresh report and locks as soon as the door is shut, giving up after 2 minutes or if you come back. If the car is already locked it stays quiet. An old or unreachable report never blocks the lock.
 - No auto-lock within 60 seconds of any Bluetooth command from the app or widget, so an unlock to grab something isn't undone straight away.

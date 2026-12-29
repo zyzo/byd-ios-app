@@ -56,6 +56,12 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         AppServices.shared.ble.refreshWidgetIfStale()
     }
 
+    /// Without this iOS shows nothing while the app is open.
+    @MainActor
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        notification.request.content.interruptionLevel == .passive ? [.list] : [.banner, .list, .sound]
+    }
+
     /// The Lock button on a left-unlocked notification: lock through the cloud, then say how it went.
     @MainActor
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
